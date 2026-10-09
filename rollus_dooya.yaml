@@ -1,0 +1,296 @@
+substitutions:
+  device_name: rollus
+  friendly_name: "Rollus & Dooya"
+  # Pin-Belegung für CC1101 (korrekte Verdrahtung aus rollus.yaml):
+  pin_spi_clk: GPIO18
+  pin_spi_miso: GPIO19
+  pin_spi_mosi: GPIO23
+  pin_cc1101_cs: GPIO5
+  pin_gdo0_tx: GPIO21   # GDO0 (Sender)
+  pin_gdo2_rx: GPIO22   # GDO2 (Empfänger)
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  includes:
+    - rollus_protocol.h
+  on_boot:
+    - priority: 600
+      then:
+        - lambda: |-
+            rollus.set_transmitter_fn([](const std::vector<int32_t> &pulses) {
+              auto call = id(rf_transmitter).transmit();
+              call.get_data()->set_data(pulses);
+              call.perform();
+            });
+            // Registrierung der Rolläden mit individuellen Masken:
+            // Parameter: ID, Cover, {b5, b6^b7, b3_parity, b7_up, b7_stop, b7_down, jump_mode}
+            rollus.register_shutter(0x39, id(rolladen_3), {0x6E, 0xE6, 0x89, 0x01, 0x5E, 0xF2, JUMP_XOR});
+            rollus.register_shutter(0xB9, id(rolladen_4), {0x6E, 0xE6, 0x89, 0x30, 0x6F, 0xC3, JUMP_XOR});
+    - priority: -100
+      then:
+        - cc1101.begin_rx: mycc1101
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+
+api:
+  encryption:
+    key: !secret rollus_api
+  # Service für die Home Assistant Dooya-Integration (ha-dooya)
+  services:
+    - service: transmit_dooya
+      variables:
+        dooya_id: int   # 24-bit Shutter Identifier
+        channel: int    # Kanal (0-255, 0 = Broadcast)
+        btn: int        # 1=Up, 3=Down, 5=Stop
+        check: int      # Checkcode (1=Up, 3=Down, 5=Stop)
+      then:
+        - lambda: |-
+            esphome::remote_base::DooyaData d{};
+            d.id      = (uint32_t)dooya_id;
+            d.channel = (uint8_t)channel;
+            d.button  = (uint8_t)btn;
+            d.check   = (uint8_t)check;
+            auto call = id(rf_transmitter).transmit();
+            esphome::remote_base::DooyaProtocol().encode(call.get_data(), d);
+            call.set_send_times(5);
+            call.set_send_wait(1000);
+            call.perform();
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+  fast_connect: true
+  ap:
+    ssid: Rollus Fallback Hotspot
+    password: !secret rollus_wififallback
+
+captive_portal:
+
+# Verfügbarkeits-Sensor (wichtig für ha-dooya Statusabgleich)
+binary_sensor:
+  - platform: status
+    name: "Status"
+
+# SPI-Bus für CC1101
+spi:
+  id: spi_bus
+  clk_pin: ${pin_spi_clk}
+  miso_pin: ${pin_spi_miso}
+  mosi_pin: ${pin_spi_mosi}
+
+# CC1101 Transceiver-Konfiguration (433.92 MHz, ASK/OOK)
+cc1101:
+  id: mycc1101
+  cs_pin: ${pin_cc1101_cs}
+  frequency: 433.92MHz
+  output_power: 10
+  modulation_type: ASK/OOK
+  symbol_rate: 5000
+  filter_bandwidth: 203kHz
+
+# Gemeinsamer RF-Transmitter über GDO0
+remote_transmitter:
+  - id: rf_transmitter
+    pin: ${pin_gdo0_tx}
+    carrier_duty_percent: 100%
+    non_blocking: false
+    on_transmit:
+      then:
+        - cc1101.begin_tx: mycc1101
+    on_complete:
+      then:
+        - cc1101.begin_rx: mycc1101
+
+# Gemeinsamer RF-Receiver über GDO2
+# Verarbeitet parallel Dooya-Telegramme und Rollus-Rohpulse
+remote_receiver:
+  id: rf_receiver
+  pin: ${pin_gdo2_rx}
+  dump:
+    - dooya
+  tolerance: 50%
+  filter: 100us
+  idle: 4ms
+  buffer_size: 4000
+  on_dooya:
+    then:
+      - lambda: |-
+          ESP_LOGI(
+            "dooya_rx",
+            "received id=%08" PRIX32 " ch=%u btn=%u chk=%u",
+            x.id,
+            x.channel,
+            x.button,
+            x.check
+          );
+      - if:
+          condition:
+            api.connected:
+              state_subscription_only: true
+          then:
+            - homeassistant.event:
+                event: esphome.dooya_received
+                data_template:
+                  id: "{{ dooya_id }}"
+                  channel: "{{ dooya_channel | int }}"
+                  button: "{{ dooya_button | int }}"
+                  check: "{{ dooya_check | int }}"
+                variables:
+                  dooya_id: !lambda |-
+                    char buf[9];
+                    snprintf(buf, sizeof(buf), "%08" PRIX32, x.id);
+                    return std::string(buf);
+                  dooya_channel: !lambda |-
+                    return std::to_string(x.channel);
+                  dooya_button: !lambda |-
+                    return std::to_string(x.button);
+                  dooya_check: !lambda |-
+                    return std::to_string(x.check);
+          else:
+            - logger.log:
+                format: "Dooya frame received but Home Assistant is not connected through the API, event not sent"
+                level: WARN
+  on_raw:
+    then:
+      - lambda: |-
+          rollus.handleRxPulses(x);
+
+# Rollus Cover-Entitäten
+cover:
+  - platform: time_based
+    name: "Schlafzimmer klein"
+    id: rolladen_3
+    open_action:
+      - lambda: rollus.send(0x39, 0x81);
+    open_duration: 24s
+    close_action:
+      - lambda: rollus.send(0x39, 0x21);
+    close_duration: 21s
+    stop_action:
+      - lambda: rollus.send(0x39, 0x41);
+    device_class: shutter
+    has_built_in_endstop: true
+
+  - platform: time_based
+    name: "Schlafzimmer groß"
+    id: rolladen_4
+    open_action:
+      - lambda: rollus.send(0xB9, 0x81);
+    open_duration: 22s
+    close_action:
+      - lambda: rollus.send(0xB9, 0x21);
+    close_duration: 21s
+    stop_action:
+      - lambda: rollus.send(0xB9, 0x41);
+    device_class: shutter
+    has_built_in_endstop: true
+
+# Konfigurierbare Fahrzeiten für Rollus
+number:
+  # Schlafzimmer klein (0x39)
+  - platform: template
+    name: "Schlafzimmer klein Fahrzeit Öffnen"
+    id: rolladen_3_open_time
+    entity_category: config
+    icon: "mdi:timer-outline"
+    device_class: duration
+    unit_of_measurement: "s"
+    min_value: 5
+    max_value: 120
+    step: 1
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 30
+    on_value:
+      then:
+        - lambda: |-
+            id(rolladen_3).set_open_duration(static_cast<uint32_t>(x * 1000));
+
+  - platform: template
+    name: "Schlafzimmer klein Fahrzeit Schließen"
+    id: rolladen_3_close_time
+    entity_category: config
+    icon: "mdi:timer-outline"
+    device_class: duration
+    unit_of_measurement: "s"
+    min_value: 5
+    max_value: 120
+    step: 1
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 30
+    on_value:
+      then:
+        - lambda: |-
+            id(rolladen_3).set_close_duration(static_cast<uint32_t>(x * 1000));
+
+  # Schlafzimmer groß (0xB9)
+  - platform: template
+    name: "Schlafzimmer groß Fahrzeit Öffnen"
+    id: rolladen_4_open_time
+    entity_category: config
+    icon: "mdi:timer-outline"
+    device_class: duration
+    unit_of_measurement: "s"
+    min_value: 5
+    max_value: 120
+    step: 1
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 30
+    on_value:
+      then:
+        - lambda: |-
+            id(rolladen_4).set_open_duration(static_cast<uint32_t>(x * 1000));
+
+  - platform: template
+    name: "Schlafzimmer groß Fahrzeit Schließen"
+    id: rolladen_4_close_time
+    entity_category: config
+    icon: "mdi:timer-outline"
+    device_class: duration
+    unit_of_measurement: "s"
+    min_value: 5
+    max_value: 120
+    step: 1
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 30
+    on_value:
+      then:
+        - lambda: |-
+            id(rolladen_4).set_close_duration(static_cast<uint32_t>(x * 1000));
+
+# Programmier-Tasten für Rollus (Pairing-Modus)
+button:
+  - platform: template
+    name: "Schlafzimmer klein Programmieren"
+    id: btn_prog_3
+    entity_category: diagnostic
+    icon: "mdi:cog-sync"
+    on_press:
+      - lambda: rollus.send(0x39, 0xA1);
+
+  - platform: template
+    name: "Schlafzimmer groß Programmieren"
+    id: btn_prog_4
+    entity_category: diagnostic
+    icon: "mdi:cog-sync"
+    on_press:
+      - lambda: rollus.send(0xB9, 0xA1);
+
