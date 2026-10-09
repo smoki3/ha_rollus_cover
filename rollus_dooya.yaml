@@ -111,6 +111,7 @@ remote_transmitter:
     on_complete:
       then:
         - cc1101.begin_rx: mycc1101
+        - lambda: rollus.notify_tx();
 
 # Gemeinsamer RF-Receiver über GDO2
 # Verarbeitet parallel Dooya-Telegramme und Rollus-Rohpulse
