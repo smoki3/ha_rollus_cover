@@ -54,6 +54,7 @@ class RollusProtocol {
   std::deque<RollusTxItem> tx_queue;
   uint32_t last_tx_time = 0;
   uint32_t tx_cooldown_ms = 250;
+  bool suppress_tx = false;
 
   const uint8_t V_B4[8] = {0x16, 0x2C, 0x58, 0xB0, 0x67, 0xCE, 0x9B, 0x31};
   const uint8_t V[8]    = {0x06, 0x0C, 0x18, 0x30, 0x60, 0xC0, 0x87, 0x09};
@@ -90,6 +91,9 @@ class RollusProtocol {
 
   // Reiht einen Rollus-Befehl in die Sende-Warteschlange (Queue) ein
   void send(uint8_t target_id, uint8_t cmdCode) {
+    if (this->suppress_tx) {
+      return; // Unterdrückt Senden, wenn der Befehl von der physischen Fernbedienung stammt
+    }
     if (this->tx_queue.size() >= 16) {
       ESP_LOGW("Rollus", "TX-Queue voll (16 Einträge)! Befehl 0x%02X für ID 0x%02X verworfen.",
                cmdCode, target_id);
@@ -434,20 +438,17 @@ class RollusProtocol {
           // ESP_LOGI("Rollus", ">>> Rolladen 0x%02X: Taste %s (0x%02X) empfangen | T=%u",
           //          remote_id, cmd_str, remote_cmd, new_T);
           auto *cov = s.cover;
+          this->suppress_tx = true;
           if (remote_cmd == 0x81) {
-            cov->current_operation = esphome::cover::COVER_OPERATION_OPENING;
-            cov->position = esphome::cover::COVER_OPEN;
-            cov->publish_state();
+            cov->make_call().set_command("OPEN").perform();
           } else if (remote_cmd == 0x21) {
-            cov->current_operation = esphome::cover::COVER_OPERATION_CLOSING;
-            cov->position = esphome::cover::COVER_CLOSED;
-            cov->publish_state();
+            cov->make_call().set_command("CLOSE").perform();
           } else if (remote_cmd == 0x41) {
-            cov->current_operation = esphome::cover::COVER_OPERATION_IDLE;
-            cov->publish_state();
+            cov->make_call().set_command("STOP").perform();
           } else {
             ESP_LOGI("Rollus", ">>> Rolladen 0x%02X: Programmieren (0xA1) empfangen | T=%u", remote_id, new_T);
           }
+          this->suppress_tx = false;
         } else {
           // Unbekannte Fernbedienung: Masken direkt aus den Empfangsdaten ableiten
           uint8_t new_T = getTFromC(c, remote_cmd);
