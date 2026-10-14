@@ -13,8 +13,8 @@
 // Bit-Dauer: 800 us (1250 Baud), Halb-Bit: 400 us
 #define ROLLUS_HALF_BIT_US    400
 #define ROLLUS_SYNC_GAP_US    4600
-#define ROLLUS_PREAMBLE_PAIRS 35
-#define ROLLUS_REPEAT_COUNT   3
+#define ROLLUS_PREAMBLE_PAIRS 50
+#define ROLLUS_REPEAT_COUNT   5
 
 struct RollusMasks {
   uint8_t b5 = 0x6E;
@@ -53,7 +53,7 @@ class RollusProtocol {
   std::map<uint8_t, RollusShutter> shutters;
   std::deque<RollusTxItem> tx_queue;
   uint32_t last_tx_time = 0;
-  uint32_t tx_cooldown_ms = 250;
+  uint32_t tx_cooldown_ms = 450;
   bool suppress_tx = false;
 
   const uint8_t V_B4[8] = {0x16, 0x2C, 0x58, 0xB0, 0x67, 0xCE, 0x9B, 0x31};

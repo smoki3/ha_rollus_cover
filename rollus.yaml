@@ -61,6 +61,7 @@ cc1101:
   cs_pin: GPIO5
   frequency: 433.92MHz
   modulation_type: "ASK/OOK"
+  output_power: 10
 
 # Sender über GDO0 (Pin 21)
 remote_transmitter:
