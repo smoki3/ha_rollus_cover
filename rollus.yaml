@@ -3,6 +3,9 @@ esphome:
   friendly_name: Rollus
   includes:
     - rollus_protocol.h
+  on_loop:
+    then:
+      - lambda: rollus.loop();
   on_boot:
     - priority: 600
       then:
@@ -12,12 +15,12 @@ esphome:
               call.get_data()->set_data(pulses);
               call.perform();
             });
-            // Registrierung der Rolläden mit individuellen Masken:
-            // Parameter: ID, Cover, {b5, b7_offset}
-            // rollus.register_shutter(0x2D, id(rolladen_1), {0xD8, 0x15});
-            // rollus.register_shutter(0xAD, id(rolladen_2), {0xD8, 0x15});
-            rollus.register_shutter(0x39, id(rolladen_3), {0x6E, 0x51});
-            rollus.register_shutter(0xB9, id(rolladen_4), {0x6E, 0x51});
+            // Registrierung der Rolläden:
+            // Parameter: Eigene Rolladen-Nr., 16-Bit-Seriennummer, Kanal-Byte, Cover-Entity
+            // Beispiele für neue virtuelle Fernbedienungen:
+            // rollus.register_shutter(10, 0x1001, 0x31, id(rolladen_neu));
+            rollus.register_shutter(1, 0x88E6, 0xB1, id(rolladen_3));
+            rollus.register_shutter(2, 0x88E6, 0x31, id(rolladen_4));
     - priority: -100
       then:
         - cc1101.begin_rx
@@ -58,6 +61,7 @@ cc1101:
   cs_pin: GPIO5
   frequency: 433.92MHz
   modulation_type: "ASK/OOK"
+  output_power: 10
 
 # Sender über GDO0 (Pin 21)
 remote_transmitter:
@@ -91,33 +95,33 @@ cover:
     name: "Schlafzimmer klein"
     id: rolladen_3
     open_action:
-      - lambda: rollus.send(0x39, 0x81);
+      - lambda: rollus.send(1, 0x80);
     open_duration: 24s
     close_action:
-      - lambda: rollus.send(0x39, 0x21);
+      - lambda: rollus.send(1, 0x20);
     close_duration: 21s
     stop_action:
-      - lambda: rollus.send(0x39, 0x41);
+      - lambda: rollus.send(1, 0x40);
     device_class: shutter
     has_built_in_endstop: true
   - platform: time_based
     name: "Schlafzimmer groß"
     id: rolladen_4
     open_action:
-      - lambda: rollus.send(0xB9, 0x81);
+      - lambda: rollus.send(2, 0x80);
     open_duration: 22s
     close_action:
-      - lambda: rollus.send(0xB9, 0x21);
+      - lambda: rollus.send(2, 0x20);
     close_duration: 21s
     stop_action:
-      - lambda: rollus.send(0xB9, 0x41);
+      - lambda: rollus.send(2, 0x40);
     device_class: shutter
     has_built_in_endstop: true
 
 # Konfigurierbare Fahrzeiten für Home Assistant (Bereich Konfiguration)
 number:
   # ==========================================
-  # Schlafzimmer klein (rolladen_3, 0x39)
+  # Schlafzimmer klein (rolladen_3, #1)
   # ==========================================
   - platform: template
     name: "Schlafzimmer klein Fahrzeit Öffnen"
@@ -158,7 +162,7 @@ number:
             id(rolladen_3).set_close_duration(static_cast<uint32_t>(x * 1000));
 
   # ==========================================
-  # Schlafzimmer groß (rolladen_4, 0xB9)
+  # Schlafzimmer groß (rolladen_4, #2)
   # ==========================================
   - platform: template
     name: "Schlafzimmer groß Fahrzeit Öffnen"
@@ -206,7 +210,7 @@ button:
     entity_category: diagnostic
     icon: "mdi:cog-sync"
     on_press:
-      - lambda: rollus.send(0x39, 0xA1);
+      - lambda: rollus.send(1, 0xA0);
 
   - platform: template
     name: "Schlafzimmer groß Programmieren"
@@ -214,4 +218,4 @@ button:
     entity_category: diagnostic
     icon: "mdi:cog-sync"
     on_press:
-      - lambda: rollus.send(0xB9, 0xA1);
+      - lambda: rollus.send(2, 0xA0);

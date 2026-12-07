@@ -11,11 +11,11 @@ This project enables complete local control via Home Assistant: it emulates orig
 - **Bidirectional RF Communication (433.92 MHz):**
   - **Transmitter:** Emulates physical remotes with exact Manchester encoding and checksum calculation to control shutters directly.
   - **Receiver & State Sync:** Listens for physical remote presses, decodes incoming telegrams, updates Home Assistant cover states in real time, and synchronizes rolling counters.
-- **Universal, Data-Driven Protocol Engine (`rollus_protocol.h`):**
-  - Zero hardcoded remote IDs or series conditionals in the core protocol engine.
-  - Every remote is defined by its individual masks directly in `rollus.yaml`.
+- **Universal, CRC-8 Verified Protocol Engine (`rollus_protocol.h`):**
+  - Clean 6-byte plaintext protocol + standard CRC-8 (`0x07`, Final-XOR `0x0C`) with zero hardcoded remote tables or masks.
+  - Supports any physical remote (16-bit serial + channel byte) and unlimited arbitrary virtual remotes.
 - **Automatic Remote Sniffer & Log Assistant:**
-  - Pressing an unregistered physical remote automatically analyzes the signal, computes the exact parity and checksum masks, and prints a ready-to-copy 1-line configuration directly into the ESPHome log.
+  - Pressing an unregistered physical remote verifies its CRC-8 and prints a ready-to-copy 1-line configuration (`register_shutter`) directly into the ESPHome log.
 - **Home Assistant Cover & Diagnostic Integration:**
   - Time-based cover entities with configurable open/close travel durations (`number` config entities).
   - Dedicated **Diagnostic Programming Buttons** (`entity_category: diagnostic`) to trigger the pairing command (`0xA1`, UP+DOWN) directly from Home Assistant.
@@ -44,26 +44,22 @@ This project enables complete local control via Home Assistant: it emulates orig
 ## Protocol Overview
 
 - **Frequency & Modulation:** 433.92 MHz, ASK/OOK.
-- **Encoding:** 64-bit Manchester encoding with ~360 µs half-bit duration.
-- **Telegram Structure (8 Bytes):**
+- **Encoding:** 64-bit Manchester encoding with `400 µs` half-bit duration (`50` preamble pairs, `5` repeats).
+- **Telegram Structure (8 Bytes on Air, `raw[0..7]`):**
 
 ```text
-[ B0 ] [ B1 ] [ B2 ] [ B3 ] [ B4 ] [ B5 ] [ B6 ] [ B7 ]
-  │      │      │      │      │      │      │      └── Checksum via linear polynomial matrix V
-  │      │      │      │      │      │      └───────── B7 ^ mask_b6_b7
-  │      │      │      │      │      └──────────────── Hardware / dialect identifier (e.g. 0xD8 or 0x6E)
-  │      │      │      │      └─────────────────────── Remote ID (0x00 - 0xFF)
-  │      │      │      └────────────────────────────── Parity: B2 ^ B4 ^ b3_parity
-  │      │      └───────────────────────────────────── Command byte (0x81=UP, 0x41=STOP, 0x21=DOWN, 0xA1=PROG)
-  │      └──────────────────────────────────────────── Protocol Header (always 0x01)
-  └─────────────────────────────────────────────────── Rolling code carrier: B6 ^ c
+[ R0 ] [ R1 ] [ R2 ] [ R3 ] [ R4 ] [ R5 ] [ R6 ] [ R7 ]
+  │      └──────┴──────┴──────┴──────┘      │      └── Identical to R0 (CRC-8)
+  │             Plaintext P[1..5] ^ CRC     └───────── Rolling code: Serial_Lo ^ c
+  └─────────────────────────────────────────────────── CRC-8 (poly 0x07, init 0x00, xor 0x0C) over P[1..6]
 ```
 
-- **Commands:**
-  - `0x81`: Open / UP
-  - `0x41`: Stop
-  - `0x21`: Close / DOWN
-  - `0xA1`: Program / Pairing (UP + DOWN simultaneously)
+- **Plaintext Payload (`P[1..6]`):**
+  - `P[1]`: Protocol Header (`0x01`)
+  - `P[2]`: Command (`0x80`=UP, `0x40`=STOP, `0x20`=DOWN, `0xA0`=PROG)
+  - `P[3]`: Channel / Type byte (e.g. `0x31` / `0xB1` for 2-channel remotes, `0xFF` for 1-channel remotes)
+  - `P[4..5]`: 16-bit Remote Serial Number (`Serial_Hi`, `Serial_Lo`)
+  - `P[6]`: Rolling code carrier (`Serial_Lo ^ c`, with `c = T` for UP/PROG, `T ^ 0xC0` for STOP, `T ^ 0xA0` for DOWN)
 
 ---
 
@@ -74,7 +70,7 @@ This project enables complete local control via Home Assistant: it emulates orig
 In `rollus.yaml`, add your shutters under `on_boot` using the compact 1-line registration syntax:
 
 ```yaml
-# Syntax: rollus.register_shutter(ID, id(cover_entity), {b5, b7_offset});
+# Syntax: rollus.register_shutter(shutter_id, serial_16bit, channel_byte, id(cover_entity));
 on_boot:
   - priority: 600
     then:
@@ -85,29 +81,31 @@ on_boot:
             call.perform();
           });
 
-          // Examples:
-          rollus.register_shutter(0x2D, id(rolladen_1), {0xD8, 0x15});
-          rollus.register_shutter(0x39, id(rolladen_3), {0x6E, 0x51});
-          rollus.register_shutter(0xB9, id(rolladen_4), {0x6E, 0x51});
+          // Physical remote examples:
+          rollus.register_shutter(1, 0x88E6, 0xB1, id(rolladen_3));
+          rollus.register_shutter(2, 0x88E6, 0x31, id(rolladen_4));
+
+          // Arbitrary virtual remote example:
+          // rollus.register_shutter(3, 0x1001, 0x31, id(rolladen_neu));
 ```
 
 ### 2. Discovering a New / Unknown Remote
 
 1. Flash the ESP32 and open the ESPHome log: `esphome logs rollus.yaml`.
 2. Press any button on the physical remote control.
-3. The sniffer will automatically analyze the transmission and output the exact configuration line:
+3. The sniffer will automatically verify the CRC-8 and output the exact configuration line:
 
 ```text
-[W][Rollus]: Unbekannte FB -> ID: 0x39 | Taste: HOCH | T: 227
-[W][Rollus]: >>> In rollus.yaml unter on_boot einfuegen:
-[W][Rollus]:     rollus.register_shutter(0x39, id(rolladen_X), {0x6E, 0x51});
+[W][Rollus]: Unbekannte FB -> Seriennr: 0x88E6 | Kanal: 0xB1 | Taste: HOCH | T: 227
+[W][Rollus]: >>> In rollus.yaml unter on_boot einfuegen (X = freie Rolladen-Nr.):
+[W][Rollus]:     rollus.register_shutter(X, 0x88E6, 0xB1, id(rolladen_X));
 ```
 
-4. Copy the line into your `rollus.yaml`, define your `time_based` cover entity, and you are ready to go!
+4. Copy the line into your `rollus.yaml`, assign a free shutter number `X`, define your `time_based` cover entity with `rollus.send(X, 0x80)` / `0x20` / `0x40`, and you are ready to go!
 
 ### 3. Diagnostic Programming Buttons (Pairing)
 
-To pair a motor with a new ID or put the motor into programming mode without touching the physical remote, add diagnostic button entities in `rollus.yaml`:
+To pair a motor with a new virtual ID or put the motor into programming mode without touching the physical remote, add diagnostic button entities in `rollus.yaml`:
 
 ```yaml
 button:
@@ -117,7 +115,7 @@ button:
     entity_category: diagnostic
     icon: "mdi:cog-sync"
     on_press:
-      - lambda: rollus.send(0x39, 0xA1);
+      - lambda: rollus.send(1, 0xA0);
 ```
 
 These buttons are categorized under **Diagnostic** in Home Assistant, keeping your main dashboard clean while giving you one-click motor pairing access whenever needed.
