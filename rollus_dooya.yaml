@@ -14,6 +14,9 @@ esphome:
   friendly_name: ${friendly_name}
   includes:
     - rollus_protocol.h
+  on_loop:
+    then:
+      - lambda: rollus.loop();
   on_boot:
     - priority: 600
       then:
@@ -23,10 +26,10 @@ esphome:
               call.get_data()->set_data(pulses);
               call.perform();
             });
-            // Registrierung der Rolläden mit individuellen Masken:
-            // Parameter: ID, Cover, {b5, b7_offset}
-            rollus.register_shutter(0x39, id(rolladen_3), {0x6E, 0x51});
-            rollus.register_shutter(0xB9, id(rolladen_4), {0x6E, 0x51});
+            // Registrierung der Rolläden:
+            // Parameter: Eigene Rolladen-Nr., 16-Bit-Seriennummer, Kanal-Byte, Cover-Entity
+            rollus.register_shutter(1, 0x88E6, 0xB1, id(rolladen_3));
+            rollus.register_shutter(2, 0x88E6, 0x31, id(rolladen_4));
     - priority: -100
       then:
         - cc1101.begin_rx: mycc1101
@@ -173,13 +176,13 @@ cover:
     name: "Schlafzimmer klein"
     id: rolladen_3
     open_action:
-      - lambda: rollus.send(0x39, 0x81);
+      - lambda: rollus.send(1, 0x80);
     open_duration: 24s
     close_action:
-      - lambda: rollus.send(0x39, 0x21);
+      - lambda: rollus.send(1, 0x20);
     close_duration: 21s
     stop_action:
-      - lambda: rollus.send(0x39, 0x41);
+      - lambda: rollus.send(1, 0x40);
     device_class: shutter
     has_built_in_endstop: true
 
@@ -187,19 +190,19 @@ cover:
     name: "Schlafzimmer groß"
     id: rolladen_4
     open_action:
-      - lambda: rollus.send(0xB9, 0x81);
+      - lambda: rollus.send(2, 0x80);
     open_duration: 22s
     close_action:
-      - lambda: rollus.send(0xB9, 0x21);
+      - lambda: rollus.send(2, 0x20);
     close_duration: 21s
     stop_action:
-      - lambda: rollus.send(0xB9, 0x41);
+      - lambda: rollus.send(2, 0x40);
     device_class: shutter
     has_built_in_endstop: true
 
 # Konfigurierbare Fahrzeiten für Rollus
 number:
-  # Schlafzimmer klein (0x39)
+  # Schlafzimmer klein (#1)
   - platform: template
     name: "Schlafzimmer klein Fahrzeit Öffnen"
     id: rolladen_3_open_time
@@ -285,7 +288,7 @@ button:
     entity_category: diagnostic
     icon: "mdi:cog-sync"
     on_press:
-      - lambda: rollus.send(0x39, 0xA1);
+      - lambda: rollus.send(1, 0xA0);
 
   - platform: template
     name: "Schlafzimmer groß Programmieren"
@@ -293,5 +296,5 @@ button:
     entity_category: diagnostic
     icon: "mdi:cog-sync"
     on_press:
-      - lambda: rollus.send(0xB9, 0xA1);
+      - lambda: rollus.send(2, 0xA0);
 
