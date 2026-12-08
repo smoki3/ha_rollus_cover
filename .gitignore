@@ -5,3 +5,7 @@
 !.gitignore
 !rollus_protocol.h
 !rollus.yaml
+!rollus_dooya.yaml
+!components/
+!components/rollus/
+!components/rollus/*

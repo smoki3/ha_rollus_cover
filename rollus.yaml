@@ -1,11 +1,6 @@
 esphome:
   name: rollus
   friendly_name: Rollus
-  includes:
-    - rollus_protocol.h
-  on_loop:
-    then:
-      - lambda: rollus.loop();
   on_boot:
     - priority: 600
       then:
@@ -15,15 +10,18 @@ esphome:
               call.get_data()->set_data(pulses);
               call.perform();
             });
-            // Registrierung der Rolläden:
-            // Parameter: Eigene Rolladen-Nr., 16-Bit-Seriennummer, Kanal-Byte, Cover-Entity
-            // Beispiele für neue virtuelle Fernbedienungen:
-            // rollus.register_shutter(10, 0x1001, 0x31, id(rolladen_neu));
-            rollus.register_shutter(1, 0x88E6, 0xB1, id(rolladen_3));
-            rollus.register_shutter(2, 0x88E6, 0x31, id(rolladen_4));
     - priority: -100
       then:
         - cc1101.begin_rx
+
+external_components:
+  - source: github://smoki3/ha_rollus_cover@main
+    refresh: 1d
+
+rollus:
+  shutters:
+    - { nr: 1, id: rolladen_3, name: "Schlafzimmer klein", serial: 0x88E6, channel: 0xB1, open_duration: 24s, close_duration: 21s }
+    - { nr: 2, id: rolladen_4, name: "Schlafzimmer groß",  serial: 0x88E6, channel: 0x31, open_duration: 22s, close_duration: 21s }
 
 esp32:
   variant: esp32
@@ -88,134 +86,3 @@ remote_receiver:
     then:
       - lambda: |-
           rollus.handleRxPulses(x);
-
-# Cover-Entitäten für Home Assistant (schlanke 1-Zeiler pro Aktion)
-cover:
-  - platform: time_based
-    name: "Schlafzimmer klein"
-    id: rolladen_3
-    open_action:
-      - lambda: rollus.send(1, 0x80);
-    open_duration: 24s
-    close_action:
-      - lambda: rollus.send(1, 0x20);
-    close_duration: 21s
-    stop_action:
-      - lambda: rollus.send(1, 0x40);
-    device_class: shutter
-    has_built_in_endstop: true
-  - platform: time_based
-    name: "Schlafzimmer groß"
-    id: rolladen_4
-    open_action:
-      - lambda: rollus.send(2, 0x80);
-    open_duration: 22s
-    close_action:
-      - lambda: rollus.send(2, 0x20);
-    close_duration: 21s
-    stop_action:
-      - lambda: rollus.send(2, 0x40);
-    device_class: shutter
-    has_built_in_endstop: true
-
-# Konfigurierbare Fahrzeiten für Home Assistant (Bereich Konfiguration)
-number:
-  # ==========================================
-  # Schlafzimmer klein (rolladen_3, #1)
-  # ==========================================
-  - platform: template
-    name: "Schlafzimmer klein Fahrzeit Öffnen"
-    id: rolladen_3_open_time
-    entity_category: config
-    icon: "mdi:timer-outline"
-    device_class: duration
-    unit_of_measurement: "s"
-    min_value: 5
-    max_value: 120
-    step: 1
-    mode: box
-    optimistic: true
-    restore_value: true
-    initial_value: 30
-    on_value:
-      then:
-        - lambda: |-
-            id(rolladen_3).set_open_duration(static_cast<uint32_t>(x * 1000));
-
-  - platform: template
-    name: "Schlafzimmer klein Fahrzeit Schließen"
-    id: rolladen_3_close_time
-    entity_category: config
-    icon: "mdi:timer-outline"
-    device_class: duration
-    unit_of_measurement: "s"
-    min_value: 5
-    max_value: 120
-    step: 1
-    mode: box
-    optimistic: true
-    restore_value: true
-    initial_value: 30
-    on_value:
-      then:
-        - lambda: |-
-            id(rolladen_3).set_close_duration(static_cast<uint32_t>(x * 1000));
-
-  # ==========================================
-  # Schlafzimmer groß (rolladen_4, #2)
-  # ==========================================
-  - platform: template
-    name: "Schlafzimmer groß Fahrzeit Öffnen"
-    id: rolladen_4_open_time
-    entity_category: config
-    icon: "mdi:timer-outline"
-    device_class: duration
-    unit_of_measurement: "s"
-    min_value: 5
-    max_value: 120
-    step: 1
-    mode: box
-    optimistic: true
-    restore_value: true
-    initial_value: 30
-    on_value:
-      then:
-        - lambda: |-
-            id(rolladen_4).set_open_duration(static_cast<uint32_t>(x * 1000));
-
-  - platform: template
-    name: "Schlafzimmer groß Fahrzeit Schließen"
-    id: rolladen_4_close_time
-    entity_category: config
-    icon: "mdi:timer-outline"
-    device_class: duration
-    unit_of_measurement: "s"
-    min_value: 5
-    max_value: 120
-    step: 1
-    mode: box
-    optimistic: true
-    restore_value: true
-    initial_value: 30
-    on_value:
-      then:
-        - lambda: |-
-            id(rolladen_4).set_close_duration(static_cast<uint32_t>(x * 1000));
-
-# Programmier-Tasten für Home Assistant (Bereich Diagnose)
-button:
-  - platform: template
-    name: "Schlafzimmer klein Programmieren"
-    id: btn_prog_3
-    entity_category: diagnostic
-    icon: "mdi:cog-sync"
-    on_press:
-      - lambda: rollus.send(1, 0xA0);
-
-  - platform: template
-    name: "Schlafzimmer groß Programmieren"
-    id: btn_prog_4
-    entity_category: diagnostic
-    icon: "mdi:cog-sync"
-    on_press:
-      - lambda: rollus.send(2, 0xA0);
