@@ -5,6 +5,7 @@ from esphome.const import (
     CONF_CHANNEL,
     CONF_CLOSE_DURATION,
     CONF_DEVICE_CLASS,
+    CONF_DISABLED_BY_DEFAULT,
     CONF_ENTITY_CATEGORY,
     CONF_ICON,
     CONF_ID,
@@ -73,6 +74,7 @@ async def to_code(config):
             CONF_ID: sh[CONF_ID],
             CONF_NAME: name,
             CONF_DEVICE_CLASS: "shutter",
+            CONF_DISABLED_BY_DEFAULT: False,
         }
         cov_var = await cover.new_cover(cov_cfg)
         await cg.register_component(cov_var, cov_cfg)
@@ -89,6 +91,7 @@ async def to_code(config):
             CONF_DEVICE_CLASS: DEVICE_CLASS_DURATION,
             CONF_UNIT_OF_MEASUREMENT: UNIT_SECOND,
             CONF_MODE: box_mode,
+            CONF_DISABLED_BY_DEFAULT: False,
         }
         open_num_var = await number.new_number(open_num_cfg, min_value=5, max_value=120, step=1)
         await cg.register_component(open_num_var, open_num_cfg)
@@ -105,6 +108,7 @@ async def to_code(config):
             CONF_DEVICE_CLASS: DEVICE_CLASS_DURATION,
             CONF_UNIT_OF_MEASUREMENT: UNIT_SECOND,
             CONF_MODE: box_mode,
+            CONF_DISABLED_BY_DEFAULT: False,
         }
         close_num_var = await number.new_number(close_num_cfg, min_value=5, max_value=120, step=1)
         await cg.register_component(close_num_var, close_num_cfg)
@@ -118,6 +122,7 @@ async def to_code(config):
             CONF_NAME: f"{name} Programmieren",
             CONF_ENTITY_CATEGORY: entity_cat_diagnostic,
             CONF_ICON: "mdi:cog-sync",
+            CONF_DISABLED_BY_DEFAULT: False,
         }
         prog_btn_var = await button.new_button(prog_btn_cfg)
         cg.add(prog_btn_var.set_shutter_nr(nr))
