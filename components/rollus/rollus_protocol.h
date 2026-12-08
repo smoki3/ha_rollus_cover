@@ -96,7 +96,7 @@ class RollusProtocol {
   }
 
   void notify_tx() {
-    this->last_tx_time = millis();
+    this->last_tx_time = esphome::millis();
   }
 
   // Sofortiges Senden ohne Warteschlange
@@ -107,7 +107,7 @@ class RollusProtocol {
     }
     auto pulses = this->buildPulseVector(target_id, cmdCode);
     this->transmit_func(pulses);
-    this->last_tx_time = millis();
+    this->last_tx_time = esphome::millis();
   }
 
   // Reiht einen Rollus-Befehl in die Sende-Warteschlange (Queue) ein
@@ -137,7 +137,7 @@ class RollusProtocol {
   void loop() {
     if (this->tx_queue.empty()) return;
 
-    uint32_t now = millis();
+    uint32_t now = esphome::millis();
     if (now - this->last_tx_time < this->tx_cooldown_ms) {
       return; // Mindestabstand zwischen Funkaussendungen einhalten
     }
@@ -442,7 +442,7 @@ class RollusProtocol {
             static uint16_t last_unknown_serial = 0;
             static uint8_t last_unknown_ch = 0;
             static uint8_t last_unknown_t = 0;
-            uint32_t now = millis();
+            uint32_t now = esphome::millis();
             if (remote_serial != last_unknown_serial || remote_channel != last_unknown_ch ||
                 new_T != last_unknown_t || (now - last_unknown_ms > 1500)) {
               last_unknown_ms = now;
@@ -460,7 +460,7 @@ class RollusProtocol {
         } else {
           static uint32_t last_special_ms = 0;
           static uint8_t last_special_cmd = 0;
-          uint32_t now = millis();
+          uint32_t now = esphome::millis();
           if (remote_cmd != last_special_cmd || (now - last_special_ms > 1000)) {
             last_special_ms = now;
             last_special_cmd = remote_cmd;
