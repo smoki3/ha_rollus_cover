@@ -45,9 +45,9 @@ logger:
 api:
   encryption:
     key: !secret rollus_api
-  # Service für die Home Assistant Dooya-Integration (ha-dooya)
-  services:
-    - service: transmit_dooya
+  # Action für die Home Assistant Dooya-Integration (ha-dooya)
+  actions:
+    - action: transmit_dooya
       variables:
         dooya_id: int   # 24-bit Shutter Identifier
         channel: int    # Kanal (0-255, 0 = Broadcast)
